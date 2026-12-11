@@ -1,6 +1,8 @@
+import { repositoryHead } from '$lib/services/backends/git/shared/head';
 import { cmsConfig } from '$lib/services/config';
-import { invalidateStagedSnapshot } from './overlay';
+
 import { stagingFetch } from './client';
+import { invalidateStagedSnapshot } from './overlay';
 
 /**
  * @import { FileChange } from '$lib/types/private';
@@ -15,7 +17,13 @@ const blobToBase64 = (blob) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
 
+    /**
+     *
+     */
     reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+    /**
+     *
+     */
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });
@@ -65,7 +73,7 @@ export const stageChanges = async (changes) => {
   const response = await stagingFetch('/save', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ repo, branch, entries, media, remove }),
+    body: JSON.stringify({ repo, branch, baseSha: repositoryHead.current, entries, media, remove }),
   });
 
   const result = await response.json();

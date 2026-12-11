@@ -222,11 +222,16 @@ export const saveChanges = async ({ changes, savingEntries = [], savingAssets = 
   // A staged save doesn’t commit anything, so there’s nothing to title
   const commitOptions = isStagingEnabled() ? options : await promptCommitMessage(changes, options);
 
-  try {
-    await checkForRemoteChanges();
-  } catch (ex) {
-    // eslint-disable-next-line no-console
-    console.error('Failed to check the repository for changes.', ex);
+  // A staged save commits nothing, so there’s no head to be refused on: a stale draft is detected
+  // against the upstream file when it’s published instead. Skipping the check keeps a save off the
+  // network round trip to GitHub
+  if (!isStagingEnabled()) {
+    try {
+      await checkForRemoteChanges();
+    } catch (ex) {
+      // eslint-disable-next-line no-console
+      console.error('Failed to check the repository for changes.', ex);
+    }
   }
 
   /** Whether the commit has landed on top of someone else’s commit the stores don’t reflect. */

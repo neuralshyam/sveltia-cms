@@ -1,0 +1,1 @@
+import{t as e}from"./_shared-module-list-BGsmZg5m.js";var t=e[2][0];export{t};

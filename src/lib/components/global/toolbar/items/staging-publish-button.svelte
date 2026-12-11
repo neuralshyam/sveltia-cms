@@ -1,5 +1,5 @@
 <script>
-  import { Alert, Button, Toast } from '@sveltia/ui';
+  import { Alert, Button, Icon, Toast } from '@sveltia/ui';
 
   import { checkForRemoteChanges } from '$lib/services/backends/refresh';
   import {
@@ -102,18 +102,22 @@
   <Button
     variant="primary"
     size={env.isSmallScreen ? 'small' : 'medium'}
-    label={`Publish ${stagingState.total} ${stagingState.total === 1 ? 'draft' : 'drafts'}`}
+    label={`Publish (${stagingState.total})`}
     disabled={busy || stagingState.total === 0}
     onclick={() => publish()}
   />
   {#if stagingState.total > 0}
     <Button
-      variant="secondary"
-      size={env.isSmallScreen ? 'small' : 'medium'}
-      label="Discard drafts"
+      variant="ghost"
+      iconic
+      aria-label="Discard all drafts"
       disabled={busy}
       onclick={() => discard()}
-    />
+    >
+      {#snippet startIcon()}
+        <Icon name="delete" />
+      {/snippet}
+    </Button>
   {/if}
   <Toast bind:show={showToast}>
     <Alert status={toastStatus}>

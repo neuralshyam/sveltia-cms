@@ -12,6 +12,7 @@
   import SiteLogo from '$lib/components/global/toolbar/items/site-logo.svelte';
   import StagingPublishButton from '$lib/components/global/toolbar/items/staging-publish-button.svelte';
   import { hasOverlay } from '$lib/services/app/navigation';
+  import { isStagingEnabled } from '$lib/services/backends/staging/client';
   import { prefs } from '$lib/services/user/prefs.svelte';
 </script>
 
@@ -24,7 +25,9 @@
     <QuickSearchBar />
     <div role="none" class="buttons">
       <StagingPublishButton />
-      <PublishButton />
+      {#if !isStagingEnabled()}
+        <PublishButton />
+      {/if}
       <CreateButton />
       <NotificationsButton />
       {#if prefs.devModeEnabled}
@@ -58,7 +61,9 @@
           flex: auto;
           display: flex;
           align-items: center;
+          gap: 4px;
           width: 50%;
+          min-width: 0;
 
           &:last-child {
             justify-content: flex-end;

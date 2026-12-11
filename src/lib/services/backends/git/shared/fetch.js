@@ -14,10 +14,14 @@ import {
 import { createStaleCheck, repositoryHead } from '$lib/services/backends/git/shared/head';
 import { parseFiles, updateStores } from '$lib/services/backends/git/shared/parse-files';
 import { scopeFileFetchers } from '$lib/services/backends/git/shared/scope';
+import { createFileList } from '$lib/services/backends/process';
+import {
+  loadStagedSnapshot,
+  mergeStagedFileList,
+} from '$lib/services/backends/staging/overlay';
 import { cmsConfigVersion } from '$lib/services/config';
 import { setLastCommitPublishHint } from '$lib/services/deployments';
 import { createDebugLogger } from '$lib/services/utils/logging';
-import { loadStagedSnapshot } from '$lib/services/backends/staging/overlay';
 
 /**
  * @import {
@@ -322,24 +326,36 @@ export const fetchAndParseFiles = async ({
 
   log(`Read the file cache: ${cachedFileEntries.length} files`);
 
-  // With pending drafts, the file list is always fetched again so that files staged by other
-  // editors show up, and the staged paths are kept out of the cache so their text is read from the
-  // staging store rather than restored as the committed version
+  // With pending drafts, the staged paths are kept out of the content cache so their text is read
+  // from the staging store rather than restored as the committed version. The file list cache is
+  // still used: any file that only a draft adds is merged in below, so a draft doesn’t force a
+  // full repository listing on every load
   const staged = await loadStagedSnapshot();
-  const listCacheEntries = staged.active ? [] : cachedFileEntries;
+
   const contentCacheEntries = staged.active
     ? cachedFileEntries.filter(([path]) => !staged.paths.has(path))
     : cachedFileEntries;
 
   const lastConfigHash = cmsConfigVersion.current;
 
-  const fileList = await getFileList({
+  let fileList = await getFileList({
     metaEntries,
     lastCommitHash,
-    cachedFileEntries: listCacheEntries,
+    cachedFileEntries,
     fetchFileList,
     log,
   });
+
+  if (staged.active) {
+    const merged = await mergeStagedFileList(fileList.allFiles);
+
+    if (merged.length !== fileList.allFiles.length) {
+      const added = merged.length - fileList.allFiles.length;
+
+      fileList = createFileList(merged);
+      log(`Merged ${added} staged file(s) into the file list`);
+    }
+  }
 
   // What the message says is only what the author asked for. It’s the answer until the CI/CD
   // provider is asked about the commit, which `isLastCommitPublished` prefers once it has one
