@@ -233,13 +233,15 @@
           {/each}
         </ul>
 
-        <Button
-          variant="secondary"
-          size="small"
-          label="Discard selected"
-          disabled={busy || !selected.length}
-          onclick={discard}
-        />
+        <div class="actions">
+          <Button
+            variant="secondary"
+            size="small"
+            label="Discard selected"
+            disabled={busy || !selected.length}
+            onclick={discard}
+          />
+        </div>
       </div>
     {/if}
 
@@ -284,6 +286,11 @@
 
   .draft-list li + li {
     border-top: 1px solid var(--sui-border-color, #ddd);
+  }
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
   }
 
   .draft {
