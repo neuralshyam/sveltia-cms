@@ -322,13 +322,17 @@ export const saveChanges = async ({ changes, savingEntries = [], savingAssets = 
     }
 
     updateStores({ changes: combinedChanges, savedEntries, savedAssets, arrayFileEntries, files });
+
     // The site is rebuilt from this commit, so the deploy state the UI reports is now about the
     // user’s own change. Editorial Workflow commits don’t come through here; they land on a
-    // workflow branch and are tracked by the pull request instead
-    productionSHA.current = commit.sha;
-    // Whatever the commit is, e.g. an entry deletion or an asset upload, it replaces what the
-    // previous one was expected to do, until the CI/CD provider is asked about it
-    setLastCommitPublishHint(isDeployingCommit(commitOptions));
+    // workflow branch and are tracked by the pull request instead. A staged save doesn’t change
+    // what’s deployed, so the deploy state is left as it was, sparing a status lookup
+    if (!isStagingEnabled()) {
+      productionSHA.current = commit.sha;
+      // Whatever the commit is, e.g. an entry deletion or an asset upload, it replaces what the
+      // previous one was expected to do, until the CI/CD provider is asked about it
+      setLastCommitPublishHint(isDeployingCommit(commitOptions));
+    }
 
     if (fetchLastCommit) {
       // GitLab and Gitea/Forgejo only refuse a commit when one of the files being changed has been

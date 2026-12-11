@@ -3,9 +3,9 @@
 name: Publish Package to npmjs
 
 on:
-  release:
-    types:
-      - published
+  # This fork publishes the CMS as a jsDelivr bundle, not as @sveltia/cms on npm, which the fork
+  # can’t write to. Publishing is left as a manual action in case the package is ever renamed.
+  workflow_dispatch:
 
 permissions: {}
 

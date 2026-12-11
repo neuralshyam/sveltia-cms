@@ -22,13 +22,14 @@ import {
 import { startSimulatedProgress } from '$lib/services/backends/git/shared/progress';
 import { getRepositoryPath } from '$lib/services/backends/git/shared/repository';
 import { toFileListItems } from '$lib/services/backends/git/shared/tree';
+import { getRootDir } from '$lib/services/backends/root-dir';
+import { isStagingEnabled } from '$lib/services/backends/staging/client';
 import {
   fetchStagedMedia,
   mergeStagedContents,
   mergeStagedFileList,
   mergeStagedMetadata,
 } from '$lib/services/backends/staging/overlay';
-import { getRootDir } from '$lib/services/backends/root-dir';
 import { getBotCoAuthor } from '$lib/services/utils/commit-author';
 import { mapConcurrently, runConcurrently } from '$lib/services/utils/scheduling';
 import { encodePathSegments } from '$lib/services/utils/url';
@@ -354,15 +355,22 @@ const getRepositoryArgs = () => ({
  * caller has just fetched it, so it isn’t fetched again.
  */
 export const fetchFiles = async ({ lastCommit } = {}) => {
+  const staging = isStagingEnabled();
+
   await fetchRepositoryFiles({
     ...getRepositoryArgs(),
     initOpenAuthoring,
     checkBranchAccess,
-    lastCommit,
-    fetchFileList: async (lastHash) => mergeStagedFileList(await fetchFileList(lastHash)),
-    fetchFileContents: (files, lastHash) =>
-      mergeStagedContents(files, lastHash, fetchFileContents),
-    fetchFileMetadata: (files) => mergeStagedMetadata(files, fetchFileMetadata),
+    ...(lastCommit !== undefined && { lastCommit }),
+    fetchFileList: staging
+      ? async (lastHash) => mergeStagedFileList(await fetchFileList(lastHash))
+      : fetchFileList,
+    fetchFileContents: staging
+      ? (files, lastHash) => mergeStagedContents(files, lastHash, fetchFileContents)
+      : fetchFileContents,
+    fetchFileMetadata: staging
+      ? (files) => mergeStagedMetadata(files, fetchFileMetadata)
+      : fetchFileMetadata,
   });
 };
 

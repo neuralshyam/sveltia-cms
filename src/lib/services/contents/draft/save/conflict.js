@@ -2,6 +2,7 @@ import { _ } from '@sveltia/i18n';
 import equal from 'fast-deep-equal';
 
 import { checkForRemoteChanges } from '$lib/services/backends/refresh';
+import { isStagingEnabled } from '$lib/services/backends/staging/client';
 import { allEntries } from '$lib/services/contents';
 import { getCommitAuthorName } from '$lib/services/utils/commit-author';
 import { formatDate } from '$lib/services/utils/date';
@@ -79,11 +80,15 @@ export const detectEntryConflict = async (draft) => {
     return undefined;
   }
 
-  try {
-    await checkForRemoteChanges();
-  } catch (ex) {
-    // eslint-disable-next-line no-console
-    console.error('Failed to check the repository for changes.', ex);
+  // A staged save doesn’t write to the branch, and an upstream change is caught when the draft is
+  // published instead, so there’s no need to ask GitHub now
+  if (!isStagingEnabled()) {
+    try {
+      await checkForRemoteChanges();
+    } catch (ex) {
+      // eslint-disable-next-line no-console
+      console.error('Failed to check the repository for changes.', ex);
+    }
   }
 
   return compareWithStore(originalEntry);

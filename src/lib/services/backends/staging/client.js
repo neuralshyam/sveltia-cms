@@ -3,11 +3,13 @@ import { cmsConfig } from '$lib/services/config';
 import { user } from '$lib/services/user/account.svelte';
 
 /**
- * Whether server-side staging is available. The custom additions backend for this fork always
- * stages saves on the Additions Worker, so it’s enabled together with Additions itself.
+ * Whether server-side staging is available. It’s opt-in for Additions sites with the
+ * `backend.staging` option, so a fork build stays a drop-in replacement for upstream unless a site
+ * asks for it.
  * @returns {boolean} Whether staging is enabled.
  */
-export const isStagingEnabled = () => isAdditionsEnabled();
+export const isStagingEnabled = () =>
+  cmsConfig.current?.backend?.staging === true && isAdditionsEnabled();
 
 /**
  * Get the base URL of the Additions Worker that hosts the staging store.

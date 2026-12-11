@@ -2452,6 +2452,9 @@
  * @property {boolean} [include_credentials] Whether to include credentials in API requests.
  * Default: `false`. If set to `true`, credentials such as cookies will be included in API requests.
  * This is only necessary when using cookie-based authentication with a self-hosted Git backend.
+ * @property {boolean} [staging] Whether to stage saves on the Sveltia CMS Additions service as
+ * drafts, which are committed together when published, instead of committing each save directly.
+ * Requires `auth_type: additions` and a compatible Additions service. Default: `false`.
  * @see https://decapcms.org/docs/backends-overview/
  * @see https://sveltiacms.app/docs/backends
  */

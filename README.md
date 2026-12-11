@@ -15,9 +15,10 @@ single “publish everything” action that fits the site’s existing auth.
 
 This fork keeps saves out of Git. An edit is written as a draft to the site’s own Additions
 Worker (Durable Object SQLite), shared by every editor, including staged media. The toolbar
-gains **Publish** and **Discard** controls; Publish flushes all pending drafts as one atomic
-Git commit, rebasing and stopping on conflicts instead of overwriting someone else’s work.
-Nothing changes for other backends: the staging path only turns on for the `additions` backend.
+gains a **Drafts** drawer that publishes selected drafts as one atomic Git commit, or discards
+them, and stops on conflicts instead of overwriting someone else’s work. Staging is opt-in with
+`backend.staging: true` alongside `auth_type: additions`, so the build is a drop-in replacement
+for upstream for every other site and backend.
 
 # Sveltia CMS
 
