@@ -15,12 +15,9 @@ import { isStagingEnabled, stagingFetch } from './client';
 
 /** @type {StagedSnapshot | undefined} */
 let snapshot;
-
 /** @type {number} */
 let fetchedAt = 0;
-
 const TTL = 4000;
-
 /** @type {StagedSnapshot} */
 const EMPTY = { active: false, entries: new Map(), media: new Map(), paths: new Set() };
 
@@ -189,4 +186,56 @@ export const fetchStagedMedia = async (path) => {
   }
 
   return response.blob();
+};
+
+/**
+ * @typedef {object} DraftRow
+ * @property {string} path File path.
+ * @property {'entry' | 'media'} type Draft type.
+ * @property {string | null} owner User ID of the editor who staged it.
+ * @property {string | null} ownerName Display name of that editor, if known.
+ * @property {number | null} updatedAt When it was staged, as a Unix timestamp in milliseconds.
+ * @property {number} size File size in bytes.
+ * @property {string} [mime] Media type, for a media draft.
+ */
+
+/**
+ * Load the full list of pending drafts, with enough detail to show them in a panel. This is read
+ * fresh rather than from the short-lived snapshot, because the panel is opened deliberately and
+ * needs the owner and timestamp of every row.
+ * @returns {Promise<DraftRow[]>} Drafts, entries first.
+ */
+export const loadDraftRows = async () => {
+  if (!isStagingEnabled()) {
+    return [];
+  }
+
+  const response = await stagingFetch('/list');
+
+  if (!response.ok) {
+    throw new Error(`Failed to load drafts: ${response.status}`);
+  }
+
+  /** @type {{ entries?: any[], media?: any[] }} */
+  const { entries = [], media = [] } = await response.json();
+
+  return [
+    ...entries.map(({ path, content, owner, ownerName, updatedAt }) => ({
+      path,
+      type: 'entry',
+      owner: owner ?? null,
+      ownerName: ownerName ?? null,
+      updatedAt: updatedAt ?? null,
+      size: new TextEncoder().encode(content ?? '').length,
+    })),
+    ...media.map(({ path, mime, size, owner, ownerName, updatedAt }) => ({
+      path,
+      type: 'media',
+      owner: owner ?? null,
+      ownerName: ownerName ?? null,
+      updatedAt: updatedAt ?? null,
+      size: size ?? 0,
+      mime,
+    })),
+  ];
 };

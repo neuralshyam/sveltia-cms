@@ -16,11 +16,17 @@ import { refreshStagingStatus } from './state.svelte';
  */
 
 /**
- * Publish all pending drafts as a single commit.
+ * Publish pending drafts as a single commit.
+ * @param {string[]} [paths] Paths to publish. Omit to publish everything staged.
  * @returns {Promise<StagingActionResult>} Result.
  */
-export const publishStagedChanges = async () => {
-  const response = await stagingFetch('/publish', { method: 'POST' });
+export const publishStagedChanges = async (paths) => {
+  const response = await stagingFetch('/publish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(paths?.length ? { paths } : {}),
+  });
+
   const result = await response.json();
 
   if (response.ok) {
@@ -42,6 +48,7 @@ export const discardStagedChanges = async (paths) => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(paths?.length ? { paths } : {}),
   });
+
   const result = await response.json();
 
   if (response.ok) {
