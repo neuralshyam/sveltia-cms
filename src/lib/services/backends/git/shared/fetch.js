@@ -15,10 +15,7 @@ import { createStaleCheck, repositoryHead } from '$lib/services/backends/git/sha
 import { parseFiles, updateStores } from '$lib/services/backends/git/shared/parse-files';
 import { scopeFileFetchers } from '$lib/services/backends/git/shared/scope';
 import { createFileList } from '$lib/services/backends/process';
-import {
-  loadStagedSnapshot,
-  mergeStagedFileList,
-} from '$lib/services/backends/staging/overlay';
+import { loadStagedSnapshot, mergeStagedFileList } from '$lib/services/backends/staging/overlay';
 import { cmsConfigVersion } from '$lib/services/config';
 import { setLastCommitPublishHint } from '$lib/services/deployments';
 import { createDebugLogger } from '$lib/services/utils/logging';
