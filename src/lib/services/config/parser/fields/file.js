@@ -1,0 +1,38 @@
+import { parseFieldMediaFolder } from '$lib/services/config/parser/media';
+import { parseMediaLibraries } from '$lib/services/config/parser/media-libraries';
+import { checkMultipleDefault } from '$lib/services/config/parser/utils/defaults';
+import { checkUnsupportedOptions } from '$lib/services/config/parser/utils/validator';
+
+/**
+ * @import { FileField } from '$lib/types/public';
+ * @import { FieldParserArgs, UnsupportedOption } from '$lib/types/private';
+ */
+
+/**
+ * Unsupported options for Number fields.
+ * @type {UnsupportedOption[]}
+ */
+const UNSUPPORTED_OPTIONS = [
+  // Sveltia CMS doesn’t support the confusing option.
+  { prop: 'allow_multiple', newProp: 'multiple', strKey: 'allow_multiple' },
+];
+
+/**
+ * Parse and validate a File field configuration.
+ * @param {FieldParserArgs} args Arguments.
+ */
+export const parseFileFieldConfig = (args) => {
+  const { config, context, collectors } = args;
+  const { default: defaultValue, multiple } = /** @type {FileField} */ (config);
+
+  // Without the field’s own `multiple` option, whether the field takes several files depends on
+  // the media library options, which are resolved at runtime, so the default is only checked
+  // against an explicit option
+  if (multiple !== undefined) {
+    checkMultipleDefault({ defaultValue, multiple, context, collectors });
+  }
+
+  parseFieldMediaFolder(args);
+  parseMediaLibraries({ config, context, collectors });
+  checkUnsupportedOptions({ ...args, UNSUPPORTED_OPTIONS });
+};

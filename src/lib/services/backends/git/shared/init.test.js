@@ -1,0 +1,90 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { apiConfig, graphqlVars } from '$lib/services/backends/git/shared/api';
+import { initGitBackend } from '$lib/services/backends/git/shared/init';
+
+vi.mock('$lib/services/backends/git/shared/api', () => ({
+  apiConfig: {},
+  graphqlVars: {},
+}));
+
+vi.mock('$lib/services/user/prefs.svelte', () => ({
+  prefs: { devModeEnabled: false },
+}));
+
+describe('initGitBackend', () => {
+  beforeEach(() => {
+    Object.keys(apiConfig).forEach((key) => delete (/** @type {any} */ (apiConfig)[key]));
+    Object.keys(graphqlVars).forEach((key) => delete (/** @type {any} */ (graphqlVars)[key]));
+  });
+
+  it('should set the variables every GraphQL query of the service takes', () => {
+    initGitBackend(/** @type {any} */ ({}), {
+      service: 'github',
+      label: 'GitHub',
+      owner: 'owner',
+      repo: 'repo',
+      branch: 'main',
+      restApiRoot: 'https://api.github.com',
+      defaultApiRoot: 'https://api.github.com',
+      getTokenPageURL: vi.fn(),
+      getBaseURLs: vi.fn(() => ({})),
+      authRoot: 'https://api.netlify.com',
+      authPath: 'auth',
+      tokenPath: '/access_token',
+      api: { clientId: '', authScope: 'repo', restBaseURL: '', graphqlBaseURL: '' },
+      queryVars: { owner: 'owner', repo: 'repo', branch: 'main' },
+    });
+
+    expect(graphqlVars).toEqual({ owner: 'owner', repo: 'repo', branch: 'main' });
+  });
+
+  it('should fill in the repository info and the API endpoint configuration', () => {
+    const repository = /** @type {any} */ ({});
+    const getTokenPageURL = vi.fn((instanceURL) => `${instanceURL}/tokens`);
+    const getBaseURLs = vi.fn((repoURL, branch) => ({ treeBaseURL: `${repoURL}/tree/${branch}` }));
+
+    const result = initGitBackend(repository, {
+      service: 'gitea',
+      label: 'Gitea',
+      owner: 'owner',
+      repo: 'repo',
+      branch: 'main',
+      restApiRoot: 'https://gitea.example.com/api/v1',
+      defaultApiRoot: 'https://gitea.com/api/v1',
+      getTokenPageURL,
+      getBaseURLs,
+      authRoot: 'https://gitea.example.com/',
+      authPath: '/login/oauth/authorize/',
+      tokenPath: '/access_token',
+      api: {
+        clientId: 'client-id',
+        authScope: 'read:user',
+        restBaseURL: 'https://gitea.example.com/api/v1',
+        includeCredentials: true,
+      },
+    });
+
+    expect(result).toBe(repository);
+    expect(repository).toEqual({
+      service: 'gitea',
+      label: 'Gitea',
+      owner: 'owner',
+      repo: 'repo',
+      branch: 'main',
+      repoURL: 'https://gitea.example.com/owner/repo',
+      tokenPageURL: 'https://gitea.example.com/tokens',
+      databaseName: 'gitea:owner/repo',
+      isSelfHosted: true,
+      treeBaseURL: 'https://gitea.example.com/owner/repo/tree/main',
+    });
+    expect(apiConfig).toEqual({
+      clientId: 'client-id',
+      authScope: 'read:user',
+      authURL: 'https://gitea.example.com/login/oauth/authorize',
+      tokenURL: 'https://gitea.example.com/login/oauth/access_token',
+      restBaseURL: 'https://gitea.example.com/api/v1',
+      includeCredentials: true,
+    });
+  });
+});

@@ -1,0 +1,36 @@
+<!--
+  @component
+  Implement the preview for the File and Image field types.
+  @see https://decapcms.org/docs/widgets/#File
+  @see https://decapcms.org/docs/widgets/#Image
+  @see https://sveltiacms.app/docs/fields/file
+  @see https://sveltiacms.app/docs/fields/image
+-->
+<script>
+  import FilePreviewItem from '$lib/components/contents/details/fields/file/file-preview-item.svelte';
+  import { isMultiple } from '$lib/services/integrations/media-libraries/multiple';
+
+  /**
+   * @import { FieldPreviewProps } from '$lib/types/private';
+   * @import { MediaField } from '$lib/types/public';
+   */
+
+  /**
+   * @typedef {object} Props
+   * @property {MediaField} fieldConfig Field configuration.
+   * @property {string | string[] | undefined} currentValue Field value.
+   */
+
+  /** @type {FieldPreviewProps & Props} */
+  let { locale, typedKeyPath, fieldConfig, currentValue } = $props();
+</script>
+
+{#if isMultiple(fieldConfig)}
+  {#if Array.isArray(currentValue)}
+    {#each currentValue as value, index (`${value}-${index}`)}
+      <FilePreviewItem {value} {fieldConfig} {typedKeyPath} {locale} />
+    {/each}
+  {/if}
+{:else if typeof currentValue === 'string' && currentValue}
+  <FilePreviewItem value={currentValue} {fieldConfig} {typedKeyPath} {locale} />
+{/if}

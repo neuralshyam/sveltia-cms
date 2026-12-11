@@ -1,0 +1,108 @@
+import { fetchAndParseFiles } from '$lib/services/backends/git/shared/fetch';
+import { forkedRepository, openAuthoringInitialized } from '$lib/services/workflow/open-authoring';
+
+/**
+ * @import { RepositoryInfo } from '$lib/types/private';
+ */
+
+/**
+ * Arguments {@link fetchRepositoryFiles} and {@link fetchRepositoryFileText} share: the repository,
+ * the functions telling its branch, and the check of the user’s access to it.
+ * @typedef {object} RepositoryArgs
+ * @property {RepositoryInfo} repository Repository info.
+ * @property {() => Promise<string>} fetchDefaultBranchName Function to fetch the repository’s
+ * default branch name.
+ * @property {() => Promise<{ hash: string, message: string }>} fetchLastCommit Function to fetch
+ * the last commit on the configured branch, which throws if the branch doesn’t exist.
+ * @property {() => Promise<void>} [checkAccess] Function to check the user’s access to the
+ * repository, if it applies.
+ * @property {() => boolean} isOpenAuthoringConfigured Function telling whether Open Authoring is
+ * turned on, in which case a user without write access is a contributor, not a stranger.
+ */
+
+/**
+ * Arguments for {@link fetchRepositoryFiles}.
+ * @typedef {Parameters<typeof fetchAndParseFiles>[0] & {
+ * isOpenAuthoringConfigured: () => boolean,
+ * initOpenAuthoring: () => Promise<void>,
+ * }} FetchRepositoryFilesArgs
+ */
+
+/**
+ * Fetch file list from a backend service, download/parse all the entry files, then cache them in
+ * the {@link allEntries} and {@link allAssets} stores, setting the contributor’s fork up first with
+ * Open Authoring. A user without write access is then a contributor rather than a stranger, so
+ * they’re given a fork to work in instead of being turned away. Setting the fork up may involve the
+ * user, so it has to finish before the data is fetched, unlike a plain access check.
+ * @param {FetchRepositoryFilesArgs} args Arguments for {@link fetchAndParseFiles}, along with the
+ * service’s functions to tell whether Open Authoring is turned on and to set it up. The access
+ * checks are only run when they apply.
+ */
+export const fetchRepositoryFiles = async ({
+  isOpenAuthoringConfigured,
+  initOpenAuthoring,
+  checkAccess,
+  checkBranchAccess,
+  ...args
+}) => {
+  const openAuthoring = isOpenAuthoringConfigured();
+
+  // Once only: a later call brings the stores up to date with the repository, and setting the fork
+  // up again would reset the fork state while a workflow commit may be relying on it
+  if (openAuthoring && !openAuthoringInitialized.current) {
+    await initOpenAuthoring();
+  }
+
+  await fetchAndParseFiles({
+    ...args,
+    checkAccess: openAuthoring ? undefined : checkAccess,
+    // A contributor’s changes go to their fork, so the branch they can’t push to doesn’t matter
+    checkBranchAccess: forkedRepository.current ? undefined : checkBranchAccess,
+  });
+};
+
+/**
+ * Read the text of a single file on the configured branch, e.g. the private configuration file,
+ * before the other files are fetched. The branch is looked up first if it isn’t configured. A
+ * repository the user can’t read can look like a missing file, or a missing repository, so the
+ * access check {@link fetchRepositoryFiles} would run is run then, and its error, which signs a
+ * user who isn’t a collaborator out, is the one reported. So does a configured branch that doesn’t
+ * exist, whose last commit is then fetched to report that instead.
+ * @param {RepositoryArgs & {
+ * fetchText: (branch: string) => Promise<string | undefined>,
+ * }} args Arguments shared with {@link fetchRepositoryFiles}, along with the function to read the
+ * file on the given branch, returning `undefined` if it doesn’t exist.
+ * @returns {Promise<string | undefined>} File content, or `undefined` if the file doesn’t exist.
+ */
+export const fetchRepositoryFileText = async ({
+  repository,
+  fetchDefaultBranchName,
+  fetchLastCommit,
+  checkAccess,
+  isOpenAuthoringConfigured,
+  fetchText,
+}) => {
+  const check = isOpenAuthoringConfigured() ? undefined : checkAccess;
+  const branchConfigured = !!repository.branch;
+  /** @type {string | undefined} */
+  let text;
+
+  try {
+    text = await fetchText(repository.branch || (await fetchDefaultBranchName()));
+  } catch (ex) {
+    await check?.();
+
+    throw ex;
+  }
+
+  if (text === undefined) {
+    await check?.();
+
+    // A default branch that has just been looked up exists
+    if (branchConfigured) {
+      await fetchLastCommit();
+    }
+  }
+
+  return text;
+};

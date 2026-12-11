@@ -1,0 +1,31 @@
+<!--
+  @component
+  Implement the preview for a Map field.
+  @see https://decapcms.org/docs/widgets/#Map
+  @see https://sveltiacms.app/docs/fields/map
+-->
+<script>
+  /**
+   * @import { FieldPreviewProps } from '$lib/types/private';
+   * @import { MapField } from '$lib/types/public';
+   */
+
+  /**
+   * @typedef {object} Props
+   * @property {MapField} fieldConfig Field configuration.
+   * @property {string | undefined} currentValue Field value. Stringified GeoJSON geometry object.
+   */
+
+  /** @type {FieldPreviewProps & Props} */
+  let { currentValue } = $props();
+</script>
+
+{#if currentValue}
+  <pre>{currentValue}</pre>
+{/if}
+
+<style>
+  pre {
+    white-space: pre-wrap;
+  }
+</style>

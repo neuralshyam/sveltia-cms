@@ -1,0 +1,14 @@
+/coverage
+/playwright-report
+/test-results
+/bench-results
+/package
+/.vite
+/.vitest
+/.cache
+node_modules
+*.log
+*.local
+.DS_Store
+.sonda
+.claude

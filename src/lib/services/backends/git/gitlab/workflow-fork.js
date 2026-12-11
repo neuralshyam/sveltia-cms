@@ -1,0 +1,402 @@
+import { getWorkflowRepository, projectIds } from '$lib/services/backends/git/gitlab/fork';
+import {
+  createPullRequest,
+  deleteBranch,
+  draftTitle,
+  fetchBranchHead,
+  fetchMergeRequest,
+  fetchMergeRequestFileContents,
+  fetchOpenMergeRequests,
+  getMergeRequestPath,
+  MAX_ITEMS,
+  parseAuthor,
+  parseDiff,
+  toMergeRequest,
+} from '$lib/services/backends/git/gitlab/merge-requests';
+import { getProjectId, repository } from '$lib/services/backends/git/gitlab/repository';
+import { fetchAPI } from '$lib/services/backends/git/shared/api';
+import {
+  createForkRequestWith,
+  pruneForkBranches,
+  toForkBranchEntry,
+  updateForkStatusWith,
+  warnIfForkBranchListCapped,
+} from '$lib/services/backends/git/shared/fork';
+import { user } from '$lib/services/user/account.svelte';
+import { runConcurrently } from '$lib/services/utils/scheduling';
+import { getBranchListPrefix } from '$lib/services/workflow/branch';
+
+/**
+ * @import {
+ * ForkBranchRequest,
+ * ForkRequestState,
+ * WorkflowPullRequest,
+ * WorkflowStatus,
+ * } from '$lib/types/private';
+ */
+
+/**
+ * Fetch the Editorial Workflow branches in the contributor’s fork. With Open Authoring the branches
+ * are the source of truth: a draft has no merge request yet, so listing merge requests alone would
+ * miss it.
+ * @returns {Promise<Record<string, any>[]>} Branches, as returned by the API.
+ * @see https://docs.gitlab.com/api/branches/#list-repository-branches
+ */
+export const fetchForkBranchList = async () => {
+  const prefix = getBranchListPrefix();
+
+  const branches = /** @type {Record<string, any>[]} */ (
+    await fetchAPI(
+      `/projects/${getProjectId(getWorkflowRepository())}/repository/branches` +
+        `?search=${encodeURIComponent(`^${prefix}`)}&per_page=${MAX_ITEMS.branches}`,
+    )
+  );
+
+  warnIfForkBranchListCapped(branches.length, MAX_ITEMS.branches);
+
+  return branches;
+};
+
+/**
+ * Check whether the given merge request goes from the fork the CMS is working in to the configured
+ * branch, which is the only kind GitLab refuses to open a second of from the same branch.
+ * @param {Record<string, any>} item Merge request returned by the REST API.
+ * @returns {boolean} Result.
+ */
+const isFromForkToBranch = (item) =>
+  item.source_project_id === projectIds.fork && item.target_branch === repository.branch;
+
+/**
+ * Check whether the given merge request is one the CMS manages for the contributor: opened by them,
+ * from the fork the CMS is working in, to the configured branch. Someone else’s merge request from
+ * the contributor’s branch would put their title on the entry, and the contributor could neither
+ * convert, reopen nor close it.
+ * @param {Record<string, any>} item Merge request returned by the REST API.
+ * @returns {boolean} Result.
+ */
+const isForkMergeRequest = (item) =>
+  isFromForkToBranch(item) && user.account?.id !== undefined && item.author?.id === user.account.id;
+
+/**
+ * Fetch the merge request each of the given fork branches has on the configured project. A branch
+ * in the fork doesn’t report the merge requests opened from it, and a merge request opened from a
+ * fork lives on the project it targets, so they’re looked up there. What makes a merge request the
+ * contributor’s is its source project, which has to be the fork the CMS is working in: a branch of
+ * the same name elsewhere says nothing about where the merge request came from. The author filter
+ * spends the single page of results on the user’s own merge requests, and is checked again on each
+ * one rather than trusted to have applied.
+ * @param {string[]} branches Branch names to look up.
+ * @returns {Promise<Map<string, Record<string, any>>>} Map of branch name to the most recent merge
+ * request opened from it, where there is one.
+ * @see https://docs.gitlab.com/api/merge_requests/#list-project-merge-requests
+ */
+export const fetchForkBranchMergeRequests = async (branches) => {
+  /** @type {Map<string, Record<string, any>>} */
+  const map = new Map();
+
+  if (!branches.length) {
+    return map;
+  }
+
+  const branchSet = new Set(branches);
+
+  const items = /** @type {Record<string, any>[]} */ (
+    await fetchAPI(
+      `/projects/${getProjectId()}/merge_requests?state=all&order_by=created_at&sort=desc` +
+        `&author_id=${user.account?.id}&per_page=${MAX_ITEMS.authoredMergeRequests}`,
+    )
+  );
+
+  items.forEach((item) => {
+    // The merge request has to come from the fork the CMS is working in, not from the configured
+    // project and not from some other project of the contributor’s that happens to have a branch of
+    // the same name. The source project is checked rather than inferred from the branch name, the
+    // way GitHub’s flow checks the head repository’s owner
+    // @see https://github.com/sveltia/sveltia-cms/security/advisories/GHSA-p8qh-54q9-2qjx
+    //
+    // It also has to go to the configured branch. One the contributor aimed elsewhere in the
+    // project is their own business, and acting on it — relabelling or closing it as the entry
+    // moves — would be meddling with a review the CMS knows nothing about. And it has to be the
+    // contributor’s own, like on GitHub
+    if (!isForkMergeRequest(item)) {
+      return;
+    }
+
+    // The list is newest first, so the first match for a branch is the one that counts
+    if (branchSet.has(item.source_branch) && !map.has(item.source_branch)) {
+      map.set(item.source_branch, item);
+    }
+  });
+
+  return map;
+};
+
+/**
+ * Parse a branch returned by {@link fetchForkBranchList}.
+ * @param {Record<string, any>} branchInfo Branch.
+ * @param {Record<string, any>} [mergeRequest] Merge request opened from the branch, from
+ * {@link fetchForkBranchMergeRequests}.
+ * @returns {WorkflowPullRequest} Parsed branch. A branch that turns out to hold nothing is dropped
+ * later, by {@link fetchForkPullRequests}, once its file list is known.
+ */
+export const parseForkBranch = (branchInfo, mergeRequest) => {
+  const { name: branch, commit } = branchInfo;
+
+  const {
+    id: headSHA,
+    message,
+    committed_date: committedDate,
+    author_name: authorName,
+    author_email: authorEmail,
+  } = commit ?? {};
+
+  return toForkBranchEntry({
+    branch,
+    headSHA,
+    message,
+    committedDate,
+    author: (authorName && { name: authorName, email: authorEmail ?? '' }) || undefined,
+    request: mergeRequest && {
+      merged: mergeRequest.state === 'merged',
+      open: mergeRequest.state === 'opened',
+      draft: mergeRequest.draft,
+      number: mergeRequest.iid,
+      nodeId: String(mergeRequest.id),
+      title: mergeRequest.title,
+      url: mergeRequest.web_url,
+      createdAt: mergeRequest.created_at,
+      updatedAt: mergeRequest.updated_at,
+      author: parseAuthor(mergeRequest.author),
+    },
+    /**
+     * Work out the title. Without a merge request there’s no title to show, so the head commit’s
+     * message stands in. It’s the message the merge request would be opened with anyway. The prefix
+     * that marks a draft is dropped, from the message as well, because it’s written back when the
+     * entry returns to the drafting stage — keeping it would open the merge request as a draft on
+     * the way out of that stage.
+     * @param {ForkBranchRequest} [request] Merge request that counts, if any.
+     * @returns {string} Title.
+     */
+    getTitle: (request) => draftTitle.strip(request?.title ?? message ?? ''),
+  });
+};
+
+/**
+ * Fetch the files a fork branch changes, and populate the `WorkflowFile` objects in place. A draft
+ * has no merge request to list files from, so the branch is compared with the configured branch
+ * instead. The comparison also reports the path a renamed file came from, and is used even where a
+ * merge request exists: a closed one’s diff is no longer a reliable account of a branch that has
+ * moved on since.
+ * @param {WorkflowPullRequest} pullRequest Branch to complete.
+ * @see https://docs.gitlab.com/api/repositories/#compare-branches-tags-or-commits
+ */
+export const fetchForkBranchFileList = async (pullRequest) => {
+  const { branch: baseBranch = '' } = repository;
+
+  // The comparison runs on the project that holds the branch being compared — the fork — and names
+  // the configured project as the one the base branch belongs to
+  const { diffs = [] } = /** @type {{ diffs?: Record<string, any>[] }} */ (
+    await fetchAPI(
+      `/projects/${getProjectId(getWorkflowRepository())}/repository/compare` +
+        `?from=${encodeURIComponent(baseBranch)}&to=${encodeURIComponent(pullRequest.branch)}` +
+        `&from_project_id=${projectIds.base}`,
+    )
+  );
+
+  pullRequest.files = diffs.map(parseDiff);
+};
+
+/**
+ * Fetch the unpublished entries of an Open Authoring contributor, which live in their fork.
+ * @returns {Promise<WorkflowPullRequest[]>} Branches, with their merge requests and changed files.
+ */
+export const fetchForkPullRequests = async () => {
+  const branchList = await fetchForkBranchList();
+  const mergeRequests = await fetchForkBranchMergeRequests(branchList.map(({ name }) => name));
+
+  const pending = await pruneForkBranches(
+    branchList,
+    (branchInfo) => {
+      const mergeRequest = mergeRequests.get(branchInfo.name);
+
+      return {
+        branch: branchInfo.name,
+        headSHA: branchInfo.commit?.id,
+        merged: mergeRequest?.state === 'merged',
+        mergedHeadSHA: mergeRequest?.sha,
+      };
+    },
+    (branchInfo) => parseForkBranch(branchInfo, mergeRequests.get(branchInfo.name)),
+    deleteBranch,
+  );
+
+  await runConcurrently(pending, fetchForkBranchFileList);
+
+  // A branch that no longer differs from the configured branch holds nothing to publish. That’s
+  // what a branch left behind by a squash-merged merge request looks like
+  const entries = pending.filter(({ files }) => files.length);
+
+  await runConcurrently(entries, fetchMergeRequestFileContents);
+
+  return entries;
+};
+
+/**
+ * Work out the changes that move a merge request to the given stage. A contributor can’t label a
+ * merge request on a project they don’t have access to, so the stage is recorded in the merge
+ * request itself: an entry in review has one waiting for a maintainer, while a draft has one GitLab
+ * still considers a draft, or none at all.
+ * @param {object} args Arguments.
+ * @param {WorkflowStatus} args.status New status.
+ * @param {string} args.title Entry title, without a draft prefix.
+ * @param {string} [args.state] State the merge request is in, e.g. `opened`.
+ * @param {boolean} [args.draft] Whether GitLab considers the merge request a draft.
+ * @returns {Record<string, any>} Request body, empty when the merge request already says as much.
+ */
+const getStatusChange = ({ status, title, state, draft }) => {
+  if (status === 'draft') {
+    // Marking the merge request as a draft keeps it — and the discussion on it — in place while
+    // taking it out of the maintainers’ review queue
+    return state === 'opened' && !draft ? { title: draftTitle.format(title, true) } : {};
+  }
+
+  return {
+    ...(state === 'closed' ? { state_event: 'reopen' } : {}),
+    ...(draft ? { title } : {}),
+  };
+};
+
+/**
+ * Apply the given changes to a merge request on the configured project, which is where a merge
+ * request opened from the fork lives.
+ * @param {number} number Merge request `iid`.
+ * @param {Record<string, any>} body Changes, from {@link getStatusChange}. Nothing is sent when
+ * there are none.
+ * @see https://docs.gitlab.com/api/merge_requests/#edit-merge-request
+ */
+const applyStatusChange = async (number, body) => {
+  if (Object.keys(body).length) {
+    await fetchAPI(getMergeRequestPath(number), { method: 'PUT', body });
+  }
+};
+
+/**
+ * HTTP status GitLab answers a merge request it won’t create because the source branch already has
+ * one open.
+ * @see https://docs.gitlab.com/api/merge_requests/#create-merge-request
+ */
+const MERGE_REQUEST_EXISTS_STATUS = 409;
+
+/**
+ * Open the merge request that hands an Open Authoring draft over for review, taking over the one
+ * already open from the branch: see {@link createForkRequestWith}. A contributor with a long
+ * history in the project can have more merge requests than fit in the page
+ * {@link fetchForkBranchMergeRequests} reads.
+ * @param {object} args Arguments.
+ * @param {string} args.branch Workflow branch name.
+ * @param {string} args.title Merge request title.
+ * @param {WorkflowStatus} args.status Status to open the merge request with.
+ * @param {string} args.description Description to open the merge request with.
+ * @returns {Promise<WorkflowPullRequest>} New or adopted merge request.
+ * @throws {Error} When the merge request could not be created, including when the one standing in
+ * the way is someone else’s.
+ */
+export const createForkMergeRequest = async (args) =>
+  createForkRequestWith(args, {
+    createRequest: createPullRequest,
+    existsStatus: MERGE_REQUEST_EXISTS_STATUS,
+    /**
+     * Find the merge request open from the contributor’s branch to the configured branch. One from
+     * some other project of the contributor’s that happens to have a branch of the same name, or
+     * one to another branch, isn’t the one GitLab refused to open another of.
+     * @param {string} branch Branch name.
+     * @returns {Promise<Record<string, any> | undefined>} Merge request.
+     */
+    fetchOpenRequest: async (branch) =>
+      (await fetchOpenMergeRequests(branch, isFromForkToBranch))[0],
+    isEntryRequest: isForkMergeRequest,
+    /**
+     * Get the reference of the merge request to show the contributor.
+     * @param {Record<string, any>} item Merge request.
+     * @returns {string} Reference.
+     */
+    getReference: (item) => `!${item.iid}`,
+    inUseMessage: 'The workflow branch is in use by another merge request.',
+    /**
+     * Move the merge request to the stage asked for.
+     * @param {Record<string, any>} item Merge request.
+     * @returns {Promise<WorkflowPullRequest>} Merge request.
+     */
+    adoptRequest: async (item) => {
+      const { branch, title, status } = args;
+
+      await applyStatusChange(
+        item.iid,
+        getStatusChange({ status, title, state: item.state, draft: item.draft }),
+      );
+
+      // Keep the entry’s title rather than the one the merge request was opened with, which may
+      // have been edited on GitLab
+      return { ...toMergeRequest(item, status), title, branch };
+    },
+  });
+
+/**
+ * Read the current state of the merge request an Open Authoring entry has, for
+ * {@link updateForkStatusWith}.
+ * @param {WorkflowPullRequest} pullRequest Merge request.
+ * @returns {Promise<ForkRequestState>} State.
+ */
+const fetchForkRequestState = async (pullRequest) => {
+  const item = await fetchMergeRequest(pullRequest);
+
+  return {
+    merged: item.state === 'merged',
+    isEntryRequest: isForkMergeRequest(item),
+    /**
+     * Read the head commit the merge request was merged at.
+     * @returns {Promise<string>} Commit SHA.
+     */
+    getMergedSHA: async () => item.sha,
+    state: item.state,
+    draft: item.draft,
+  };
+};
+
+/**
+ * Bring a merge request in line with the given status, for {@link updateForkStatusWith}. Unlike on
+ * the other services, the whole transition is made with a single request.
+ * @param {object} args Arguments.
+ * @param {WorkflowPullRequest} args.pullRequest Merge request.
+ * @param {WorkflowStatus} args.status New status.
+ * @param {string} [args.state] Merge request state, e.g. `opened`.
+ * @param {boolean} [args.draft] Whether GitLab considers the merge request a draft.
+ */
+const applyForkStatus = async ({ pullRequest: { number, title }, status, state, draft }) => {
+  await applyStatusChange(
+    /** @type {number} */ (number),
+    getStatusChange({ status, title, state, draft }),
+  );
+};
+
+/**
+ * Move an Open Authoring entry between the drafting and review stages, which is recorded in its
+ * merge request: see {@link getStatusChange}.
+ * @param {WorkflowPullRequest} pullRequest Merge request.
+ * @param {WorkflowStatus} status New status.
+ * @returns {Promise<WorkflowPullRequest>} Updated merge request, or a new one if the known one is
+ * no longer the entry’s.
+ * @throws {Error} When the entry is being marked ready to publish, which a contributor can’t do, or
+ * has been published since the board was loaded: see {@link updateForkStatusWith}.
+ */
+export const updateForkStatus = async (pullRequest, status) =>
+  updateForkStatusWith({
+    pullRequest,
+    status,
+    requestKey: 'number',
+    createRequest: createForkMergeRequest,
+    fetchRequest: fetchForkRequestState,
+    applyStatus: applyForkStatus,
+    fetchBranchHead,
+    deleteBranch,
+  });

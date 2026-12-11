@@ -1,0 +1,137 @@
+import { createLanguageResolver } from '$lib/services/integrations/translators/ai-translation';
+import { aiServices } from '$lib/services/integrations/translators/chunk';
+import { getLikelyLocale } from '$lib/services/utils/locale';
+
+/**
+ * @import { TranslationOptions, TranslationService } from '$lib/types/private';
+ */
+
+const serviceId = 'google';
+const serviceLabel = 'Google Cloud Translation';
+const apiLabel = 'Cloud Translation API';
+const developerURL = 'https://console.cloud.google.com/apis/library/translate.googleapis.com';
+const apiKeyURL = 'https://console.cloud.google.com/apis/api/translate.googleapis.com/credentials';
+// Anchored, so a key for another service entered while this one is selected isn’t accepted and sent
+// to the wrong API
+const apiKeyPattern = /^AIza[0-9A-Za-z-_]{35}$/;
+
+/**
+ * Supported source/target languages for Google Cloud Translation API.
+ * @see https://cloud.google.com/translate/docs/languages
+ */
+const SUPPORTED_LANGUAGES = [
+  'ab,ace,ach,af,ak,alz,am,ar,as,awa,ay,az',
+  'ba,ban,bbc,be,bem,bew,bg,bho,bik,bm,bn,br,bs,bts,btx,bua',
+  'ca,ceb,cgg,chm,ckb,cnh,co,crh,crs,cs,cv,cy',
+  'da,de,din,doi,dov,dv,dz',
+  'ee,el,en,eo,es,et,eu',
+  'fa,ff,fi,fil,fj,fr,fr-CA,fr-FR,fy',
+  'ga,gaa,gd,gl,gn,gom,gu',
+  'ha,haw,he,hi,hil,hmn,hr,hrx,ht,hu,hy',
+  'id,ig,ilo,is,it,iw',
+  'ja,jv,jw',
+  'ka,kk,km,kn,ko,kri,ktu,ku,ky',
+  'la,lb,lg,li,lij,lmo,ln,lo,lt,ltg,luo,lus,lv',
+  'mai,mak,mg,mi,min,mk,ml,mn,mni-Mtei,mr,ms,ms-Arab,mt,my',
+  'ne,new,nl,no,nr,nso,nus,ny',
+  'oc,om,or',
+  'pa,pa-Arab,pag,pam,pap,pl,ps,pt,pt-BR,pt-PT',
+  'qu',
+  'rn,ro,rom,ru,rw',
+  'sa,scn,sd,sg,shn,si,sk,sl,sm,sn,so,sq,sr,ss,st,su,sv,sw,szl',
+  'ta,te,tet,tg,th,ti,tk,tl,tn,tr,ts,tt',
+  'ug,uk,ur,uz',
+  'vi',
+  'xh',
+  'yi,yo,yua,yue',
+  'zh,zh-CN,zh-TW,zu',
+]
+  .join(',')
+  .split(',');
+
+/**
+ * Language codes that Google Cloud Translation API knows under a different code.
+ * @type {Record<string, string>}
+ */
+const LANGUAGE_ALIASES = {
+  // Norwegian written standard, which Google calls Norwegian
+  nb: 'no',
+};
+
+/**
+ * Normalize a locale code to a supported language code. A locale can have a script code, like
+ * `zh-Hant` or `pa-Arab`, and a region code, like `fr-FR`, in either case and separated with a
+ * hyphen or an underscore. Without a script code, the script is the one the region implies, e.g.
+ * the Arabic script for `pa-PK`.
+ * @param {string} locale Locale code, e.g., 'en', 'fr-FR', 'zh-CN', 'zh-Hant'.
+ * @returns {string | undefined} Normalized language code, e.g., 'en', 'fr-FR', 'zh-CN', 'zh-TW'.
+ */
+export const normalizeLanguage = (locale) => {
+  const [language, ...parts] = locale.split(/[-_]/);
+  const lang = language.toLowerCase();
+  const scriptTag = parts.find((tag) => /^[a-z]{4}$/i.test(tag));
+  const regionTag = parts.find((tag) => /^(?:[a-z]{2}|\d{3})$/i.test(tag));
+  const region = regionTag?.toUpperCase();
+
+  const script = scriptTag
+    ? `${scriptTag[0].toUpperCase()}${scriptTag.slice(1).toLowerCase()}`
+    : region && getLikelyLocale(`${lang}-${region}`)?.script;
+
+  // Chinese: We should not fall back to `zh` for Traditional Chinese, because it’s Simplified
+  if (lang === 'zh') {
+    if (script === 'Hant') {
+      return 'zh-TW';
+    }
+
+    if (script === 'Hans') {
+      return 'zh-CN';
+    }
+  }
+
+  // The bare language code gives the text in the language’s usual script, so don’t fall back to it
+  // for another script, e.g. `sr` for `sr-Latn` or `sr-ME`, which Google writes in Cyrillic
+  if (
+    script &&
+    !SUPPORTED_LANGUAGES.includes(`${lang}-${script}`) &&
+    script !== getLikelyLocale(lang)?.script
+  ) {
+    return undefined;
+  }
+
+  const candidates = [
+    script ? `${lang}-${script}` : undefined,
+    region ? `${lang}-${region}` : undefined,
+    LANGUAGE_ALIASES[lang] ?? lang,
+  ];
+
+  return candidates.find((code) => !!code && SUPPORTED_LANGUAGES.includes(code));
+};
+
+/**
+ * Check if the given source and target languages are supported, or normalize them, throwing when
+ * either is not supported.
+ */
+export const { availability, resolveLanguages } = createLanguageResolver(normalizeLanguage);
+
+/**
+ * @type {TranslationService}
+ */
+export default {
+  serviceId,
+  serviceLabel,
+  apiLabel,
+  developerURL,
+  apiKeyURL,
+  apiKeyPattern,
+  apiKeyRequired: true,
+  markdownSupported: false,
+  availability,
+  /**
+   * Translate the given texts. See `translateWithGoogle()` in `google-api.js`.
+   * @param {string[]} texts Original texts.
+   * @param {TranslationOptions} options Options.
+   * @returns {Promise<string[]>} Translated strings in the original order.
+   */
+  translate: async (texts, options) =>
+    (await aiServices.load()).translateWithGoogle(texts, options),
+};
