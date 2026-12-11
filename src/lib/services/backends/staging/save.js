@@ -34,39 +34,40 @@ const blobToBase64 = (blob) =>
  * @returns {Promise<{ entries: number, media: number, total: number }>} Staged counts.
  */
 export const stageChanges = async (changes) => {
-  /** @type {{ path: string, content: string }[]} */
-  const entries = [];
-  /** @type {{ path: string, mime: string, base64: string }[]} */
-  const media = [];
-  /** @type {string[]} */
-  const remove = [];
+  const remove = changes
+    .filter(({ action }) => action === 'delete' || action === 'move')
+    .map(({ action, path, previousPath }) => {
+      if (action === 'move') {
+        if (!previousPath) {
+          throw new Error(`A move of ${path} is missing its previous path`);
+        }
 
-  for (const change of changes) {
-    const { action, path, previousPath, data } = change;
-
-    if (action === 'delete') {
-      remove.push(path);
-      continue;
-    }
-
-    if (action === 'move') {
-      if (!previousPath) {
-        throw new Error(`A move of ${path} is missing its previous path`);
+        return previousPath;
       }
 
-      remove.push(previousPath);
-    }
+      return path;
+    });
 
-    if (data === undefined) {
-      throw new Error(`A ${action} of ${path} is missing its data`);
-    }
+  const writable = changes.filter(({ action }) => action !== 'delete');
+  const missing = writable.find(({ data }) => data === undefined);
 
-    if (typeof data === 'string') {
-      entries.push({ path, content: data });
-    } else {
-      media.push({ path, mime: data.type || 'application/octet-stream', base64: await blobToBase64(data) });
-    }
+  if (missing) {
+    throw new Error(`A ${missing.action} of ${missing.path} is missing its data`);
   }
+
+  const entries = writable
+    .filter(({ data }) => typeof data === 'string')
+    .map(({ path, data }) => ({ path, content: /** @type {string} */ (data) }));
+
+  const media = await Promise.all(
+    writable
+      .filter(({ data }) => typeof data !== 'string')
+      .map(async ({ path, data }) => ({
+        path,
+        mime: /** @type {Blob} */ (data).type || 'application/octet-stream',
+        base64: await blobToBase64(/** @type {Blob} */ (data)),
+      })),
+  );
 
   const { repo, branch } = cmsConfig.current?.backend ?? {};
 

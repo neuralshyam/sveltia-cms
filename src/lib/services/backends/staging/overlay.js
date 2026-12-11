@@ -1,7 +1,8 @@
 import { isStagingEnabled, stagingFetch } from './client';
 
 /**
- * @import { BaseFileListItem, BaseFileListItemProps, RepositoryContentsMap } from '$lib/types/private';
+ * @import { BaseFileListItem, BaseFileListItemProps } from '$lib/types/private';
+ * @import { RepositoryContentsMap } from '$lib/types/private';
  * @import { RepositoryMetadataMap } from '$lib/services/backends/git/shared/fetch';
  */
 
@@ -9,8 +10,21 @@ import { isStagingEnabled, stagingFetch } from './client';
  * @typedef {object} StagedSnapshot
  * @property {boolean} active Whether there is anything staged.
  * @property {Map<string, string>} entries Staged entry text, keyed with a file path.
- * @property {Map<string, { mime: string, size: number }>} media Staged media info, keyed with a path.
+ * @property {Map<string, { mime: string, size: number }>} media Staged media info, keyed with a
+ * path.
  * @property {Set<string>} paths All staged paths, both entries and media.
+ */
+
+/**
+ * @typedef {object} StagedListPayload
+ * @property {{ path: string, content: string }[]} [entries] Staged entry text.
+ * @property {{ path: string, mime: string, size: number }[]} [media] Staged media info.
+ */
+
+/**
+ * @typedef {(files: BaseFileListItem[], lastHash: string) => Promise<RepositoryContentsMap>}
+ * RepositoryFetch
+ * Function to read the contents from the repository.
  */
 
 /** @type {StagedSnapshot | undefined} */
@@ -61,10 +75,7 @@ export const loadStagedSnapshot = async ({ force = false } = {}) => {
     return EMPTY;
   }
 
-  const { entries = [], media = [] } = /** @type {{ entries?: { path: string, content: string }[], media?: { path: string, mime: string, size: number }[] }} */ (
-    await response.json()
-  );
-
+  const { entries = [], media = [] } = /** @type {StagedListPayload} */ (await response.json());
   const entryMap = new Map(entries.map(({ path, content }) => [path, content]));
   const mediaMap = new Map(media.map(({ path, mime, size }) => [path, { mime, size }]));
 
@@ -92,19 +103,18 @@ export const mergeStagedFileList = async (list) => {
   }
 
   const seen = new Set(list.map(({ path }) => path));
-  const extra = /** @type {BaseFileListItemProps[]} */ ([]);
 
-  for (const path of staged.paths) {
-    if (seen.has(path)) {
-      continue;
-    }
+  const extra = /** @type {BaseFileListItemProps[]} */ (
+    [...staged.paths]
+      .filter((path) => !seen.has(path))
+      .map((path) => {
+        const media = staged.media.get(path);
+        const text = staged.entries.get(path);
+        const size = media ? media.size : new TextEncoder().encode(text ?? '').length;
 
-    const media = staged.media.get(path);
-    const text = staged.entries.get(path);
-    const size = media ? media.size : new TextEncoder().encode(text ?? '').length;
-
-    extra.push({ path, name: path.split('/').pop() ?? path, sha: `staged:${path}`, size });
-  }
+        return { path, name: path.split('/').pop() ?? path, sha: `staged:${path}`, size };
+      })
+  );
 
   return extra.length ? [...list, ...extra] : list;
 };
@@ -113,8 +123,7 @@ export const mergeStagedFileList = async (list) => {
  * Read the contents of the given files, substituting staged text for staged paths.
  * @param {BaseFileListItem[]} files Files to read.
  * @param {string} lastHash Commit hash to read the repository at.
- * @param {(files: BaseFileListItem[], lastHash: string) => Promise<RepositoryContentsMap>} fetchBase
- * Function to read the contents from the repository.
+ * @param {RepositoryFetch} fetchBase Function to read the contents from the repository.
  * @returns {Promise<RepositoryContentsMap>} Contents map.
  */
 export const mergeStagedContents = async (files, lastHash, fetchBase) => {

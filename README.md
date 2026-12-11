@@ -1,24 +1,10 @@
-> **Unofficial fork.** This repository is a copy of
-> [Sveltia CMS](https://github.com/sveltia/sveltia-cms) at tag `v5.6.8`, with a staging
-> backend added for one site. It is not affiliated with, sponsored by, or endorsed by the
-> Sveltia CMS project or its maintainers. For the official CMS, use
-> [sveltia/sveltia-cms](https://github.com/sveltia/sveltia-cms) or
-> [`@sveltia/cms` on npm](https://www.npmjs.com/package/@sveltia/cms). All credit for the
-> CMS belongs to the upstream authors; see [LICENSE.txt](LICENSE.txt).
+> **Unofficial fork.** This repository is a copy of [Sveltia CMS](https://github.com/sveltia/sveltia-cms) at tag `v5.6.8`, with a staging backend added for one site. It is not affiliated with, sponsored by, or endorsed by the Sveltia CMS project or its maintainers. For the official CMS, use [sveltia/sveltia-cms](https://github.com/sveltia/sveltia-cms) or [`@sveltia/cms` on npm](https://www.npmjs.com/package/@sveltia/cms). All credit for the CMS belongs to the upstream authors; see [LICENSE.txt](LICENSE.txt).
 
 # Why this fork
 
-Sveltia CMS saves each edit as a separate Git commit. The site this fork serves has several
-staff editing at once, and its content changes need to be reviewed and published together
-rather than one commit per Save. The stock CMS offers neither shared server-side drafts nor a
-single “publish everything” action that fits the site’s existing auth.
+Sveltia CMS saves each edit as a separate Git commit. The site this fork serves has several staff editing at once, and its content changes need to be reviewed and published together rather than one commit per Save. The stock CMS offers neither shared server-side drafts nor a single “publish everything” action that fits the site’s existing auth.
 
-This fork keeps saves out of Git. An edit is written as a draft to the site’s own Additions
-Worker (Durable Object SQLite), shared by every editor, including staged media. The toolbar
-gains a **Drafts** drawer that publishes selected drafts as one atomic Git commit, or discards
-them, and stops on conflicts instead of overwriting someone else’s work. Staging is opt-in with
-`backend.staging: true` alongside `auth_type: additions`, so the build is a drop-in replacement
-for upstream for every other site and backend.
+This fork keeps saves out of Git. An edit is written as a draft to the site’s own Additions Worker (Durable Object SQLite), shared by every editor, including staged media. The toolbar gains a **Drafts** drawer that publishes selected drafts as one atomic Git commit, or discards them, and stops on conflicts instead of overwriting someone else’s work. Staging is opt-in with `backend.staging: true` alongside `auth_type: additions`, so the build is a drop-in replacement for upstream for every other site and backend.
 
 # Sveltia CMS
 

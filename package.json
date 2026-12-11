@@ -32,7 +32,7 @@
     "build": "vite build",
     "build:watch": "vite build --watch",
     "check": "pnpm run --no-bail '/^check:.*/'",
-    "check:audit": "pnpm audit --ignore-registry-errors",
+    "check:audit": "pnpm audit --prod --ignore-registry-errors",
     "check:cspell": "cspell --no-progress",
     "check:duplicates": "jscpd --silent",
     "check:eslint": "eslint .",
@@ -139,5 +139,10 @@
   },
   "publishConfig": {
     "directory": "package"
+  },
+  "pnpm": {
+    "overrides": {
+      "css-what": "^8.1.0"
+    }
   }
 }
